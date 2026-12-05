@@ -314,6 +314,7 @@ abstract class GanttProjectBase implements IGanttProject, UIFacade {
 
     myRssChecker = new RssFeedChecker(myUIFacade);
     myUIFacade.addOptions(myRssChecker.getUiOptions());
+    myUIFacade.addOptions(biz.ganttproject.ganttview.ai.FilterAiOptions.INSTANCE.getOptionGroup());
     updateTitle();
   }
 

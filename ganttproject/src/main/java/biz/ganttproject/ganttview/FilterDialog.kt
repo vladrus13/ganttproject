@@ -30,6 +30,9 @@ import biz.ganttproject.customproperty.CustomPropertyClass
 import biz.ganttproject.customproperty.CustomPropertyManager
 import biz.ganttproject.customproperty.ExpressionAutoCompletion
 import biz.ganttproject.customproperty.SimpleSelect
+import biz.ganttproject.ganttview.ai.FilterAiPane
+import javafx.scene.Node
+import javafx.scene.layout.Pane
 import javafx.collections.FXCollections
 import net.sourceforge.ganttproject.storage.ProjectDatabase
 
@@ -54,7 +57,7 @@ fun showFilterDialog(
     dialogModel.btnApplyController.onAction = {
       filterManager.importFilters(listItems)
     }
-    val editor = FilterEditor(dialogModel, editorModel, editItem, dialogModel)
+    val editor = FilterEditor(dialogModel, editorModel, editItem, dialogModel, customPropertyManager)
     val dialogPane = ItemListDialogPane<TaskFilter>(
       listItems,
       editItem,
@@ -107,11 +110,26 @@ internal class FilterEditor(
   private val dialogModel: ItemListDialogModel<TaskFilter>,
   private val editorModel: FilterEditorModel,
   editItem: ObservableObject<TaskFilter?>,
-  model: ItemListDialogModel<TaskFilter>
+  model: ItemListDialogModel<TaskFilter>,
+  customPropertyManager: CustomPropertyManager
 )
   : ItemEditorPaneImpl<TaskFilter>(
   editorModel.fields, editItem, model, i18n
 ) {
+  // Natural language filter description and the "Generate" button. Visible only if enabled in the settings.
+  private val aiPane = FilterAiPane(
+    i18n, customPropertyManager,
+    currentItem = { editItem.value },
+    onGenerated = { editorModel.expressionField.set(it) }
+  )
+
+  override val node: Node by lazy {
+    super@FilterEditor.node.also { root ->
+      // The AI pane goes right before the error pane, which is the last child.
+      (root as? Pane)?.children?.let { it.add(maxOf(it.size - 1, 0), aiPane.node) }
+    }
+  }
+
   override fun loadData(item: TaskFilter?) {
     if (item != null) {
       editorModel.nameField.set(item.getLocalizedTitle())
@@ -120,12 +138,14 @@ internal class FilterEditor(
       propertySheet.isDisable = item.isBuiltIn
       dialogModel.btnDeleteController.isDisabled.set(item.isBuiltIn)
       visibilityToggle.isSelected = item.isEnabledProperty.get()
+      aiPane.refresh(!item.isBuiltIn)
     } else {
       editorModel.nameField.set("")
       editorModel.descriptionField.set("")
       editorModel.expressionField.set("")
       propertySheet.isDisable = true
       dialogModel.btnDeleteController.isDisabled.set(true)
+      aiPane.refresh(false)
     }
   }
 

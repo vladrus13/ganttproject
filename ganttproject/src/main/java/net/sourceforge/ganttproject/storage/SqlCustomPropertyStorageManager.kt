@@ -95,7 +95,7 @@ private fun CustomPropertyManager.orderedDefinitions() = this.definitions.sorted
   result
 }
 
-private fun CustomPropertyClass.asSqlType() = when (this) {
+internal fun CustomPropertyClass.asSqlType() = when (this) {
   CustomPropertyClass.TEXT -> "varchar"
   CustomPropertyClass.INTEGER -> "integer"
   CustomPropertyClass.DATE -> "date"
