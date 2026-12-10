@@ -1,6 +1,6 @@
 # filter-ai-server
 
-Small HTTP service for GanttProject. The desktop app sends a natural-language
+Small Kotlin/Ktor HTTP service for GanttProject. The desktop app sends a natural-language
 task filter request together with the column list of the `Task` table. The
 service asks an LLM through OpenRouter to produce an H2 SQL `WHERE` condition,
 checks it, and returns it. The user then sees and can edit the SQL in the app.
@@ -30,7 +30,7 @@ checks it, and returns it. The user then sees and can edit the SQL in the app.
 
 The generated condition is rejected (422) if it is empty, longer than 4000
 chars, contains `;`, `--` or `/*`, or contains a forbidden SQL word as a whole
-word, case-insensitively (list: `FORBIDDEN_WORDS` in `app/safety.py`). Words
+word, case-insensitively (list: `FORBIDDEN_WORDS` in `Safety.kt`). Words
 inside string literals also count, so `name LIKE '%select%'` is rejected. This
 is acceptable for v1.
 
@@ -43,7 +43,7 @@ is acceptable for v1.
 | `OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` |
 | `OPENROUTER_TIMEOUT_SECONDS` | `30` |
 | `API_KEYS_FILE` | `/etc/filter-ai/keys/keys.json` |
-| `PORT` | `8080` (used when running via `python -m uvicorn` as shown below) |
+| `PORT` | `8080` |
 
 ## Key file
 
@@ -62,29 +62,30 @@ restart. Logs contain the client name, never the key.
 One JSON line per request on stdout: timestamp, level, event, client, query,
 columns, where or error, status, latency_ms, model, usage (if returned).
 
-## Run locally
+## Build and run locally
+
+The service is a standalone Gradle build (JDK 21), not part of the GanttProject build.
 
 ```bash
-python3.12 -m venv .venv
-.venv/bin/pip install -r requirements-dev.txt
+./gradlew test
 echo '{"dev": "dev-key"}' > /tmp/keys.json
-API_KEYS_FILE=/tmp/keys.json OPENROUTER_API_KEY=... \
-  .venv/bin/python -m uvicorn app.main:app --port ${PORT:-8080} --no-access-log
+API_KEYS_FILE=/tmp/keys.json OPENROUTER_API_KEY=... ./gradlew run
 curl -s localhost:8080/healthz
 ```
 
-## Tests
+OpenRouter is mocked with Ktor `MockEngine` in tests; no network calls are made.
+
+## Container image
+
+The image is built with [Jib](https://github.com/GoogleContainerTools/jib), without a Dockerfile.
+Base `eclipse-temurin:21-jre`, platform `linux/amd64`, user `10001:10001`, port 8080.
 
 ```bash
-.venv/bin/python -m pytest
+./gradlew jibDockerBuild                                   # local image filter-ai-server:<version>
+./gradlew jib -Djib.to.image=<registry>/filter-ai:<tag>    # build and push to a registry
+docker run --rm -p 8080:8080 -v /path/to/keys:/etc/filter-ai/keys:ro \
+  -e OPENROUTER_API_KEY=... filter-ai-server:0.2.0
 ```
 
-OpenRouter is mocked with `httpx.MockTransport`; no network calls are made.
-
-## Docker image
-
-```bash
-docker build -t filter-ai-server .
-docker run --rm -p 8080:8080 -v /path/to/keys.json:/etc/filter-ai/keys/keys.json \
-  -e OPENROUTER_API_KEY=... filter-ai-server
-```
+`jib` pushes with the Docker credential helpers, so log in to the registry first
+(for ECR: `aws ecr get-login-password | docker login --username AWS --password-stdin <registry>`).
