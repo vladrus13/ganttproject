@@ -47,6 +47,7 @@ class FilterAiConfig(
   val settings: () -> Settings = { Settings.fromEnv() },
   val providerEngine: HttpClientEngine? = null,
   val log: (String) -> Unit = { line -> System.out.println(line); System.out.flush() },
+  val clock: () -> Long = System::currentTimeMillis,
 )
 
 fun main() {
@@ -59,18 +60,21 @@ fun Application.filterAiModule(config: FilterAiConfig = FilterAiConfig()) {
     ?: HttpClient(ClientCIO) { install(HttpTimeout) })
   monitor.subscribe(ApplicationStopped) { httpClient.close() }
   val apiKeys = ApiKeys()
+  val rateLimiter = RateLimiter(config.clock)
 
   routing {
     get("/healthz") {
       call.respondJson(HttpStatusCode.OK, buildJsonObject { put("status", "ok") })
     }
     post("/v1/filter/generate") {
-      handleGenerate(call, config, apiKeys, httpClient)
+      handleGenerate(call, config, apiKeys, rateLimiter, httpClient)
     }
   }
 }
 
-private suspend fun handleGenerate(call: ApplicationCall, config: FilterAiConfig, apiKeys: ApiKeys, httpClient: HttpClient) {
+private suspend fun handleGenerate(
+  call: ApplicationCall, config: FilterAiConfig, apiKeys: ApiKeys, rateLimiter: RateLimiter, httpClient: HttpClient
+) {
   val started = System.nanoTime()
   val settings = config.settings()
   val fields = linkedMapOf<String, JsonElement>("model" to JsonPrimitive(settings.model))
@@ -101,6 +105,17 @@ private suspend fun handleGenerate(call: ApplicationCall, config: FilterAiConfig
   fields["query"] = JsonPrimitive(req.query)
   fields["columns"] = JsonPrimitive(req.columns.size)
 
+  // Only valid requests count: they are the ones that would reach the paid provider.
+  rateLimiter.tryAcquire(client, settings.ratePerMinute, settings.ratePerDay)?.let { exceeded ->
+    val retrySeconds = (exceeded.retryAfterMillis + 999) / 1000
+    fields["rate_limit"] = JsonPrimitive(exceeded.window)
+    call.response.headers.append(HttpHeaders.RetryAfter, retrySeconds.toString())
+    return finish(
+      HttpStatusCode.TooManyRequests, "rate_limited",
+      "limit of ${exceeded.limit} requests per ${exceeded.window} reached, retry in ${formatDelay(retrySeconds)}"
+    )
+  }
+
   if (settings.openRouterApiKey.isEmpty()) {
     return finish(HttpStatusCode.BadGateway, "provider_error", "provider is not configured")
   }
@@ -121,6 +136,12 @@ private suspend fun handleGenerate(call: ApplicationCall, config: FilterAiConfig
     )
   }
   finish(HttpStatusCode.OK, null, where = result.where)
+}
+
+private fun formatDelay(seconds: Long): String {
+  if (seconds < 60) return "$seconds s"
+  val minutes = (seconds + 59) / 60
+  return if (minutes < 60) "$minutes min" else "${minutes / 60} h ${minutes % 60} min"
 }
 
 private fun bearerToken(header: String?): String {

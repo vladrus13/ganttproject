@@ -25,6 +25,10 @@ data class Settings(
   val baseUrl: String,
   val timeoutMillis: Long,
   val apiKeysFile: String,
+  /** Requests per client in any 60 seconds; 0 switches the limit off. */
+  val ratePerMinute: Int = 10,
+  /** Requests per client in any 24 hours; 0 switches the limit off. */
+  val ratePerDay: Int = 300,
 ) {
   companion object {
     fun fromEnv(env: Map<String, String> = System.getenv()): Settings = Settings(
@@ -33,6 +37,8 @@ data class Settings(
       baseUrl = (env["OPENROUTER_BASE_URL"] ?: "https://openrouter.ai/api/v1").trimEnd('/'),
       timeoutMillis = ((env["OPENROUTER_TIMEOUT_SECONDS"]?.toDoubleOrNull() ?: 30.0) * 1000).toLong(),
       apiKeysFile = env["API_KEYS_FILE"] ?: "/etc/filter-ai/keys/keys.json",
+      ratePerMinute = env["RATE_LIMIT_PER_MINUTE"]?.toIntOrNull() ?: 10,
+      ratePerDay = env["RATE_LIMIT_PER_DAY"]?.toIntOrNull() ?: 300,
     )
   }
 }

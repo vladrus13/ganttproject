@@ -21,10 +21,20 @@ checks it, and returns it. The user then sees and can edit the SQL in the app.
 - Success: `200 {"where": "completion < 100 AND end_date < CURRENT_DATE"}`
   (condition only, no `WHERE`).
 - Errors: `{"error": "<code>", "message": "..."}` with
-  `400 bad_request`, `401 unauthorized`, `422 generation_failed`,
+  `400 bad_request`, `401 unauthorized`, `422 generation_failed`, `429 rate_limited`,
   `502 provider_error`, `504 provider_timeout`.
 
 `GET /healthz` returns `200 {"status": "ok"}` without authentication.
+
+### Rate limits
+
+Each client (API key) may send at most `RATE_LIMIT_PER_MINUTE` requests in any
+60 seconds and `RATE_LIMIT_PER_DAY` in any 24 hours (sliding windows). Only valid
+requests count, since only they reach the provider. Over the limit the service
+answers `429 rate_limited` with a `Retry-After` header (seconds) and a message
+such as `limit of 10 requests per minute reached, retry in 40 s`. Counters are kept
+in memory and reset on restart; with several replicas each counts on its own.
+A spending cap belongs on the OpenRouter key itself.
 
 ### Safety check
 
@@ -43,6 +53,8 @@ is acceptable for v1.
 | `OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` |
 | `OPENROUTER_TIMEOUT_SECONDS` | `30` |
 | `API_KEYS_FILE` | `/etc/filter-ai/keys/keys.json` |
+| `RATE_LIMIT_PER_MINUTE` | `10` (0 switches it off) |
+| `RATE_LIMIT_PER_DAY` | `300` (0 switches it off) |
 | `PORT` | `8080` |
 
 ## Key file
@@ -60,7 +72,8 @@ restart. Logs contain the client name, never the key.
 ## Logging
 
 One JSON line per request on stdout: timestamp, level, event, client, query,
-columns, where or error, status, latency_ms, model, usage (if returned).
+columns, where or error, status, latency_ms, model, usage (if returned),
+rate_limit (`minute` or `day`, for refused requests).
 
 ## Build and run locally
 

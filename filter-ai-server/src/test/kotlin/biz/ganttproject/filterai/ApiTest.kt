@@ -74,16 +74,23 @@ private class Fixture {
   val logLines = mutableListOf<String>()
   var handler: Handler = { error("no provider handler") }
   var timeoutMillis = 30_000L
+  var ratePerMinute = 100
+  var ratePerDay = 1000
+  var now = 1_000_000_000L
 
   val config = FilterAiConfig(
     settings = {
-      Settings(PROVIDER_KEY, "test/model", "http://openrouter.test/api/v1", timeoutMillis, keysFile.toString())
+      Settings(
+        PROVIDER_KEY, "test/model", "http://openrouter.test/api/v1", timeoutMillis, keysFile.toString(),
+        ratePerMinute, ratePerDay,
+      )
     },
     providerEngine = MockEngine { request ->
       requests.add(request)
       handler(request)
     },
     log = { logLines.add(it) },
+    clock = { now },
   )
 
   fun reply(content: String, usage: JsonObject? = null) {
@@ -293,5 +300,62 @@ class ApiTest {
     assertTrue("completion (integer) -- built-in: task progress" in prompt)
     assertTrue("tpc1 (varchar) -- custom column, user-defined title \"Progress\"" in prompt)
     assertTrue("always come from the built-in columns" in prompt)
+  }
+
+  @Test
+  fun rateLimitPerMinute() = withService { f ->
+    f.ratePerMinute = 2
+    f.whereReply("completion = 1")
+    repeat(2) { assertEquals(HttpStatusCode.OK, generate(validBody().toString()).status) }
+
+    f.now += 20_000
+    val refused = generate(validBody().toString())
+    assertEquals(HttpStatusCode.TooManyRequests, refused.status)
+    assertEquals("40", refused.headers[HttpHeaders.RetryAfter])
+    val json = refused.json(refused.bodyAsText())
+    assertEquals("rate_limited", json["error"]!!.jsonPrimitive.content)
+    assertEquals("limit of 2 requests per minute reached, retry in 40 s", json["message"]!!.jsonPrimitive.content)
+    assertEquals(2, f.requests.size, "a refused request must not reach the provider")
+    val line = Json.parseToJsonElement(f.logLines.last()).jsonObject
+    assertEquals(429, line["status"]!!.jsonPrimitive.content.toInt())
+    assertEquals("minute", line["rate_limit"]!!.jsonPrimitive.content)
+
+    f.now += 40_000
+    assertEquals(HttpStatusCode.OK, generate(validBody().toString()).status)
+  }
+
+  @Test
+  fun rateLimitPerDay() = withService { f ->
+    f.ratePerDay = 3
+    f.whereReply("completion = 1")
+    repeat(3) {
+      assertEquals(HttpStatusCode.OK, generate(validBody().toString()).status)
+      f.now += 2 * 60_000
+    }
+    val refused = generate(validBody().toString())
+    assertEquals(HttpStatusCode.TooManyRequests, refused.status)
+    assertTrue("per day" in refused.json(refused.bodyAsText())["message"]!!.jsonPrimitive.content)
+
+    f.now += DAY_MILLIS - 6 * 60_000 + 1
+    assertEquals(HttpStatusCode.OK, generate(validBody().toString()).status)
+  }
+
+  @Test
+  fun rateLimitIsPerClientAndIgnoresInvalidRequests() = withService { f ->
+    f.ratePerMinute = 1
+    f.keysFile.writeText("""{"desktop": "$GOOD_KEY", "other": "second-key"}""")
+    f.whereReply("completion = 1")
+    assertEquals(HttpStatusCode.BadRequest, generate("not json").status)
+    assertEquals(HttpStatusCode.OK, generate(validBody().toString()).status)
+    assertEquals(HttpStatusCode.TooManyRequests, generate(validBody().toString()).status)
+    assertEquals(HttpStatusCode.OK, generate(validBody().toString(), key = "second-key").status)
+  }
+
+  @Test
+  fun zeroSwitchesLimitsOff() = withService { f ->
+    f.ratePerMinute = 0
+    f.ratePerDay = 0
+    f.whereReply("completion = 1")
+    repeat(20) { assertEquals(HttpStatusCode.OK, generate(validBody().toString()).status) }
   }
 }

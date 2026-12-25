@@ -40,6 +40,7 @@ enum class FilterGenerationError(val code: String) {
   GENERATION_FAILED("generation_failed"),
   PROVIDER_ERROR("provider_error"),
   PROVIDER_TIMEOUT("provider_timeout"),
+  RATE_LIMITED("rate_limited"),
   NETWORK("network"),
   BAD_RESPONSE("bad_response"),
   UNSAFE("unsafe"),
@@ -144,6 +145,7 @@ class FilterGenerationClient(private val httpClient: OkHttpClient = createDefaul
         400 -> FilterGenerationError.BAD_REQUEST
         401 -> FilterGenerationError.UNAUTHORIZED
         422 -> FilterGenerationError.GENERATION_FAILED
+        429 -> FilterGenerationError.RATE_LIMITED
         502 -> FilterGenerationError.PROVIDER_ERROR
         504 -> FilterGenerationError.PROVIDER_TIMEOUT
         else -> FilterGenerationError.UNKNOWN

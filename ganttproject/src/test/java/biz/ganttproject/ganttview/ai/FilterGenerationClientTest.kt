@@ -127,6 +127,7 @@ class FilterGenerationClientTest {
       400 to FilterGenerationError.BAD_REQUEST,
       401 to FilterGenerationError.UNAUTHORIZED,
       422 to FilterGenerationError.GENERATION_FAILED,
+      429 to FilterGenerationError.RATE_LIMITED,
       502 to FilterGenerationError.PROVIDER_ERROR,
       504 to FilterGenerationError.PROVIDER_TIMEOUT,
       500 to FilterGenerationError.UNKNOWN,
